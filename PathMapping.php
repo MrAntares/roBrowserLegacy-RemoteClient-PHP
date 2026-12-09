@@ -219,10 +219,10 @@ final class PathMapping
         }
 
         // Common mojibake patterns from Korean CP949 misread as Latin-1
-        // Characters like À, Á, Â, Ã, Ä, Å, Æ, Ç, È, É, Ê, Ë, etc.
+        // Characters in U+0080-U+00FF (e.g. ¾Ëº£¸£Å¸, ¹ü¼±, À¯Àú)
         // /u is required: this file is UTF-8, so without it PCRE reads the class
-        // byte-wise as [\x80-\xC3] instead of the intended U+00C0-U+00FF.
-        $mojibakePattern = '/[\x{00C0}-\x{00FF}]{2,}/u';
+        // byte-wise instead of matching Unicode code points U+0080-U+00FF.
+        $mojibakePattern = '/[\x{0080}-\x{00FF}]{2,}/u';
 
         return preg_match($mojibakePattern, $path) === 1;
     }
