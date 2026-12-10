@@ -162,15 +162,37 @@ $path      = str_replace('\\', '/', mb_convert_encoding(urldecode($_SERVER['REQU
 $path      = preg_replace('/\?.*/', '', $path); // remove query
 $directory = basename(dirname(__FILE__));
 
-// Check Allowed directory
-if (!preg_match( '/\/('. $directory . '\/)?(data|BGM)\//', $path)) {
-    Debug::write('Forbidden directory, you can just access files located in data and BGM folder.', 'error');
-    Debug::output();
+// Strip base URL path (e.g., '/remote' when served from a subdirectory)
+$relativePath = ltrim($path, '/');
+$strippedByScript = false;
+if (!empty($_SERVER['SCRIPT_NAME'])) {
+	$basePath = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'])), '/');
+	if ($basePath !== '' && $basePath !== '/' && stripos($path, $basePath . '/') === 0) {
+		$relativePath = substr($path, strlen($basePath) + 1);
+		$strippedByScript = true;
+	}
+}
+if (!$strippedByScript && $directory !== '' && preg_match('#^' . preg_quote($directory, '#') . '/(data|BGM|System|AI|[^/]+\.(lua|lub))#i', $relativePath)) {
+	$relativePath = substr($relativePath, strlen($directory) + 1);
+}
+
+// Reject path traversal or null bytes
+if ($relativePath === '' || strpos($relativePath, "\0") !== false || preg_match('#(^|/)\.\.(/|$)#', $relativePath)) {
+	Debug::write('Forbidden path.', 'error');
+	Debug::output();
+}
+
+// Check Allowed directory or root-level .lua/.lub scripts
+$isAllowedDir = preg_match('#^(data|BGM|System|AI)/#i', $relativePath);
+$isRootLua    = preg_match('#^[^/]+\.(lua|lub)$#i', $relativePath);
+
+if (!$isAllowedDir && !$isRootLua) {
+	Debug::write('Forbidden directory, you can just access files located in data, BGM, System, AI folders or root .lua/.lub files.', 'error');
+	Debug::output();
 }
 
 // Get file
-$path = preg_replace('/(.*('. $directory . '\/)?)(data|BGM\/.*)/', '$3', $path );
-$path = str_replace('/', '\\', $path);
+$path = str_replace('/', '\\', $relativePath);
 $ext  = strtolower(pathinfo($path, PATHINFO_EXTENSION));
 $file = Client::getFile($path);
 
