@@ -164,15 +164,13 @@ $directory = basename(dirname(__FILE__));
 
 // Strip base URL path (e.g., '/remote' when served from a subdirectory)
 $relativePath = ltrim($path, '/');
-$strippedByScript = false;
-if (!empty($_SERVER['SCRIPT_NAME'])) {
+$hasScriptName = !empty($_SERVER['SCRIPT_NAME']) && strpos(str_replace('\\', '/', $_SERVER['SCRIPT_NAME']), '/') !== false;
+if ($hasScriptName) {
 	$basePath = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'])), '/');
-	if ($basePath !== '' && $basePath !== '/' && stripos($path, $basePath . '/') === 0) {
+	if ($basePath !== '' && stripos($path, $basePath . '/') === 0) {
 		$relativePath = substr($path, strlen($basePath) + 1);
-		$strippedByScript = true;
 	}
-}
-if (!$strippedByScript && $directory !== '' && preg_match('#^' . preg_quote($directory, '#') . '/(data|BGM|System|AI|[^/]+\.(lua|lub))#i', $relativePath)) {
+} elseif ($directory !== '' && preg_match('#^' . preg_quote($directory, '#') . '/(data|BGM|System|AI|[^/]+\.(lua|lub))#i', $relativePath)) {
 	$relativePath = substr($relativePath, strlen($directory) + 1);
 }
 
