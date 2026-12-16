@@ -414,7 +414,7 @@ final class Client
 			}
 		}
 
-		// Read from local data folder (with case-insensitive resolution for case-sensitive filesystems)
+		// Read from local folder (with case-insensitive resolution for case-sensitive filesystems)
 		$resolvedLocalPath = self::resolveLocalPath($local_pathEncoded);
 		if ($resolvedLocalPath === false && strtolower(pathinfo($local_pathEncoded, PATHINFO_EXTENSION)) === 'bmp') {
 			$resolvedLocalPath = self::resolveLocalPath(preg_replace('/\.bmp$/i', '.png', $local_pathEncoded));
@@ -422,7 +422,6 @@ final class Client
 
 		if ($resolvedLocalPath !== false && is_readable($resolvedLocalPath)) {
 			Debug::write('File found at ' . $resolvedLocalPath, 'success');
-
 			$content = file_get_contents($resolvedLocalPath);
 
 			// Add to cache
@@ -430,10 +429,10 @@ final class Client
 				self::$cache->set($path, $content);
 			}
 
-			// Store file if auto-extract is enabled (skip if a .bmp request already resolved to a converted .png)
+			// Store file if auto-extract is enabled (only needed for BMP->PNG conversion of local files;
+			// skipped if a .bmp request already resolved to a converted .png)
 			$resolvedExt = strtolower(pathinfo($resolvedLocalPath, PATHINFO_EXTENSION));
-			$requestedExt = strtolower(pathinfo($path, PATHINFO_EXTENSION));
-			if (self::$AutoExtract && $resolvedExt === $requestedExt) {
+			if (self::$AutoExtract && $resolvedExt === 'bmp') {
 				$relativeResolvedPath = self::getRelativePath($resolvedLocalPath, $path);
 				return self::store($relativeResolvedPath, $content);
 			}
@@ -565,6 +564,108 @@ final class Client
 			return $path;
 		}
 
+		$parsed = self::parsePathSegments($path);
+		if ($parsed === false) {
+			return false;
+		}
+
+		list($prefix, $segments) = $parsed;
+		$current = $prefix !== '' ? $prefix : '.';
+
+		return self::resolveLocalSegments($current, $segments, 0);
+	}
+
+
+	/**
+	 * Recursively resolve path segments case-insensitively, trying alternate
+	 * case-matching directories if an earlier match does not contain the target.
+	 *
+	 * @param string $current Current directory path
+	 * @param array $segments Normalized path segments
+	 * @param int $index Current segment index
+	 * @return string|false Resolved file path or false
+	 */
+	static private function resolveLocalSegments($current, $segments, $index)
+	{
+		$segment = $segments[$index];
+		$isLast = ($index === count($segments) - 1);
+		$candidate = ($current === '.') ? $segment : (rtrim($current, '/') . '/' . $segment);
+
+		if ($isLast) {
+			if (file_exists($candidate) && !is_dir($candidate)) {
+				return $candidate;
+			}
+
+			if (!is_dir($current) || !is_readable($current)) {
+				return false;
+			}
+
+			$entries = @scandir($current);
+			if ($entries === false) {
+				return false;
+			}
+
+			$targetLower = self::toLower($segment);
+			foreach ($entries as $entry) {
+				if ($entry === '.' || $entry === '..') {
+					continue;
+				}
+				if (self::toLower($entry) === $targetLower) {
+					$entryPath = ($current === '.') ? $entry : (rtrim($current, '/') . '/' . $entry);
+					if (!is_dir($entryPath)) {
+						return $entryPath;
+					}
+				}
+			}
+
+			return false;
+		}
+
+		// Directory segment: try exact match first, then any other case-insensitive directory matches
+		$candidates = [];
+		$exactName = null;
+		if (is_dir($candidate)) {
+			$candidates[] = $candidate;
+			$exactName = $segment;
+		}
+
+		if (is_dir($current) && is_readable($current)) {
+			$entries = @scandir($current);
+			if ($entries !== false) {
+				$targetLower = self::toLower($segment);
+				foreach ($entries as $entry) {
+					if ($entry === '.' || $entry === '..' || $entry === $exactName) {
+						continue;
+					}
+					if (self::toLower($entry) === $targetLower) {
+						$entryPath = ($current === '.') ? $entry : (rtrim($current, '/') . '/' . $entry);
+						if (is_dir($entryPath)) {
+							$candidates[] = $entryPath;
+						}
+					}
+				}
+			}
+		}
+
+		foreach ($candidates as $dirCandidate) {
+			$resolved = self::resolveLocalSegments($dirCandidate, $segments, $index + 1);
+			if ($resolved !== false) {
+				return $resolved;
+			}
+		}
+
+		return false;
+	}
+
+
+	/**
+	 * Parse a path into root prefix and normalized segments, rejecting '..' traversal.
+	 *
+	 * @param string $path
+	 * @return array|false [prefix, segments] or false
+	 */
+	static private function parsePathSegments($path)
+	{
 		$normalized = str_replace('\\', '/', $path);
 		$prefix = '';
 
@@ -584,53 +685,91 @@ final class Client
 			return false;
 		}
 
-		$current = $prefix !== '' ? $prefix : '.';
-
-		foreach ($segments as $segment) {
-			if ($segment === '..') {
+		foreach ($segments as $seg) {
+			if ($seg === '..') {
 				return false;
 			}
+		}
 
+		return [$prefix, $segments];
+	}
+
+
+	/**
+	 * Lowercase helper using mb_strtolower when available.
+	 *
+	 * @param string $str
+	 * @return string
+	 */
+	static private function toLower($str)
+	{
+		return function_exists('mb_strtolower') ? mb_strtolower($str, 'UTF-8') : strtolower($str);
+	}
+
+
+	/**
+	 * Resolve existing parent directories case-insensitively for a local store path
+	 * so auto-extraction writes into existing directories (e.g. System/ instead of system/).
+	 *
+	 * @param string $localPath
+	 * @return string
+	 */
+	static private function resolveExistingParentDirs($localPath)
+	{
+		$parsed = self::parsePathSegments($localPath);
+		if ($parsed === false) {
+			return $localPath;
+		}
+
+		list($prefix, $segments) = $parsed;
+		$filename = array_pop($segments);
+		$current = $prefix !== '' ? $prefix : '.';
+
+		foreach ($segments as $idx => $segment) {
 			$candidate = ($current === '.') ? $segment : (rtrim($current, '/') . '/' . $segment);
-			if (file_exists($candidate)) {
+			if (is_dir($candidate)) {
 				$current = $candidate;
 				continue;
 			}
 
-			if (!is_dir($current) || !is_readable($current)) {
-				return false;
-			}
-
-			$entries = @scandir($current);
-			if ($entries === false) {
-				return false;
-			}
-
 			$matched = null;
-			$targetLower = function_exists('mb_strtolower') ? mb_strtolower($segment, 'UTF-8') : strtolower($segment);
-
-			foreach ($entries as $entry) {
-				if ($entry === '.' || $entry === '..') {
-					continue;
-				}
-				$entryLower = function_exists('mb_strtolower') ? mb_strtolower($entry, 'UTF-8') : strtolower($entry);
-				if ($entryLower === $targetLower) {
-					$matched = $entry;
-					break;
+			if (is_dir($current) && is_readable($current)) {
+				$entries = @scandir($current);
+				if ($entries !== false) {
+					$targetLower = self::toLower($segment);
+					foreach ($entries as $entry) {
+						if ($entry === '.' || $entry === '..') {
+							continue;
+						}
+						if (self::toLower($entry) === $targetLower) {
+							$entryPath = ($current === '.') ? $entry : (rtrim($current, '/') . '/' . $entry);
+							if (is_dir($entryPath)) {
+								$matched = $entryPath;
+								break;
+							}
+						}
+					}
 				}
 			}
 
-			if ($matched === null) {
-				return false;
+			if ($matched !== null) {
+				$current = $matched;
+			} else {
+				$remaining = array_slice($segments, $idx);
+				$tail = implode('/', $remaining);
+				$current = ($current === '.') ? $tail : (rtrim($current, '/') . '/' . $tail);
+				break;
 			}
-
-			$current = ($current === '.') ? $matched : (rtrim($current, '/') . '/' . $matched);
 		}
 
-		return (file_exists($current) && !is_dir($current)) ? $current : false;
+		if (empty($segments)) {
+			return ($prefix !== '') ? (rtrim($prefix, '/') . '/' . $filename) : $filename;
+		}
+
+		return rtrim($current, '/') . '/' . $filename;
 	}
- 
- 
+
+
 	/**
 	 * Convert a resolved local path back to an asset-relative path adjusted for resolved spelling.
 	 *
@@ -670,8 +809,8 @@ final class Client
 
 		return ltrim($resolvedNormalized, '/');
 	}
- 
- 
+
+
 	/**
 	 * Storing file in data folder (convert it if needed)
 	 *
@@ -684,18 +823,19 @@ final class Client
 	{
 		// $path         = mb_convert_encoding($path, 'UTF-8', 'ISO-8859-1'); // comment this seems to save the file in the correct folder idk why
 		$current_path = $is_absolute ? '' : self::$path;
-		$local_path   = $current_path . str_replace('\\', '/', $path);
+		$local_path   = self::resolveExistingParentDirs($current_path . str_replace('\\', '/', $path));
 		$parent_path  = preg_replace("/[^\/]+$/", '', $local_path);
+		$check_dir    = ($parent_path !== '') ? $parent_path : '.';
 
-		if (!file_exists($parent_path)) {
+		if ($parent_path !== '' && !file_exists($parent_path)) {
 			if (!@mkdir($parent_path, 0777, true)) {
 				Debug::write("Can't build path '{$parent_path}', need write permission ?", 'error');
 				return $content;
 			}
 		}
 
-		if (!is_writable($parent_path)) {
-			Debug::write("Can't write file to '{$parent_path}', need write permission.", 'error');
+		if (!is_writable($check_dir)) {
+			Debug::write("Can't write file to '{$check_dir}', need write permission.", 'error');
 			return $content;
 		}
 
