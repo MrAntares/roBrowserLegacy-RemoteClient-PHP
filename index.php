@@ -170,7 +170,7 @@ if ($hasScriptName) {
 	if ($basePath !== '' && stripos($path, $basePath . '/') === 0) {
 		$relativePath = substr($path, strlen($basePath) + 1);
 	}
-} elseif ($directory !== '' && preg_match('#^' . preg_quote($directory, '#') . '/(data|BGM|System|AI|[^/]+\.(lua|lub))#i', $relativePath)) {
+} elseif ($directory !== '' && preg_match('#^' . preg_quote($directory, '#') . '/((?:data|BGM|System|SystemEN|AI)/|[^/]+\.(lua|lub)$)#i', $relativePath)) {
 	$relativePath = substr($relativePath, strlen($directory) + 1);
 }
 
@@ -181,11 +181,11 @@ if ($relativePath === '' || strpos($relativePath, "\0") !== false || preg_match(
 }
 
 // Check Allowed directory or root-level .lua/.lub scripts
-$isAllowedDir = preg_match('#^(data|BGM|System|AI)/#i', $relativePath);
+$isAllowedDir = preg_match('#^(data|BGM|System|SystemEN|AI)/#i', $relativePath);
 $isRootLua    = preg_match('#^[^/]+\.(lua|lub)$#i', $relativePath);
 
 if (!$isAllowedDir && !$isRootLua) {
-	Debug::write('Forbidden directory, you can just access files located in data, BGM, System, AI folders or root .lua/.lub files.', 'error');
+	Debug::write('Forbidden directory, you can just access files located in data, BGM, System, SystemEN, AI folders or root .lua/.lub files.', 'error');
 	Debug::output();
 }
 

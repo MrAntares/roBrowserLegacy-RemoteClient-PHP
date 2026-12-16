@@ -3,6 +3,7 @@
 /data/*
 /resources/*
 /System/*
+/SystemEN/*
 .env
 .idea
 # Generated files
